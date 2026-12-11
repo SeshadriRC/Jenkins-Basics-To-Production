@@ -1,0 +1,37 @@
+pipeline {
+    agent any
+
+    stages {
+        stage('Fetch Secrets from Remote Vault') {
+            steps {
+                script {
+                    def secrets = [
+                        [
+                            // For KV v2, omit '/data/' in the Jenkinsfile path
+                            path: 'secret/jenkins/app',
+                            engineVersion: 2,
+                            secretValues: [
+                                [envVar: 'DB_USER', vaultKey: 'DB_USER'],
+                                [envVar: 'DB_PASS', vaultKey: 'DB_PASS']
+                            ]
+                        ]
+                    ]
+
+                    def configuration = [
+                        // Replace <VAULT_IP> with your Vault server IP or hostname (use https:// if TLS is enabled)
+                        vaultUrl: 'http://<VAULT_IP>:8200',
+                        vaultCredentialId: 'vault-approle',
+                        engineVersion: 2
+                    ]
+
+                    withVault([configuration: configuration, vaultSecrets: secrets]) {
+                        sh '''
+                            echo "Successfully fetched secrets from Vault for user: $DB_USER"
+                            # Reference $DB_PASS in build/deploy steps; Jenkins masks it in console output
+                        '''
+                    }
+                }
+            }
+        }
+    }
+}
