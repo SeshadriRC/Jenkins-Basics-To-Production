@@ -113,6 +113,9 @@ Copy both the **`role_id`** and **`secret_id`** values for the next step.
 2. Search for **`HashiCorp Vault`** (`hashicorp-vault-plugin`).
 3. Install the plugin and restart Jenkins if prompted.
 
+<img width="1917" height="610" alt="image" src="https://github.com/user-attachments/assets/0c7b0c28-63cf-4242-be2e-d31a6b3d8e88" />
+
+
 ### 2. Add Vault AppRole Credentials
 
 1. Go to **Manage Jenkins** → **Credentials** → **System** → **Global credentials** → **Add Credentials**.
