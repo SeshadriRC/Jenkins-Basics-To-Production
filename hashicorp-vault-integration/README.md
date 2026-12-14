@@ -24,18 +24,50 @@ Why **AppRole**?
 
 ---
 
-## Step 1: Verify Network Connectivity (Jenkins → Vault)
+## Step 1: Check Vault Is Running & Verify Connectivity
 
-Vault listens on port **`8200`** by default. Ensure the Vault server's firewall / AWS Security Group allows inbound TCP `8200` from the Jenkins server's IP.
+### 1. Check on the Vault Server
+
+Run these checks on the host where HashiCorp Vault is installed:
+
+```bash
+# 1. Check the systemd service (Linux package install)
+sudo systemctl status vault
+
+# 2. Check the running process and listening port (default: 8200)
+pgrep -a vault
+ss -tulpn | grep 8200
+
+# 3. If running Vault in Docker
+docker ps --filter name=vault
+
+# 4. Check Vault operational status via CLI
+export VAULT_ADDR="http://127.0.0.1:8200" # Use https:// if TLS is configured
+vault status
+```
+
+> **Note:** Make sure your Vault config (`/etc/vault.d/vault.hcl`) binds the listener to `0.0.0.0:8200` (not only `127.0.0.1:8200`) if Jenkins or your browser accesses Vault over the network.
+
+### 2. Check Remotely (Jenkins → Vault)
+
+Vault listens on port **`8200`** by default. Ensure the Vault server's firewall / AWS Security Group allows inbound TCP `8200` from the Jenkins server's IP (and your browser IP if accessing the UI).
 
 Test from the Jenkins host (and from inside the Jenkins controller/agent container if Jenkins runs in Docker):
 
 ```bash
-# Use https:// if TLS is configured on Vault
-curl -s http://<VAULT_IP>:8200/v1/sys/health
+# Use https:// (and -k for self-signed lab certs) if TLS is configured on Vault
+curl -i -s http://<VAULT_IP>:8200/v1/sys/health
 ```
 
-A JSON response (containing `"initialized":true`, `"sealed":false`, etc.) confirms network connectivity.
+Interpret the `/v1/sys/health` HTTP status code and JSON body:
+
+| HTTP Status | Meaning |
+|---|---|
+| **`200`** | Running, initialized, unsealed, and active (ready for use) |
+| **`429`** | Running, unsealed, and standby node |
+| **`501`** | Running, **not initialized** (`"initialized":false`) |
+| **`503`** | Running, **sealed** (`"sealed":true`) |
+| **Connection refused / timed out** | Vault service is stopped, listening only on `127.0.0.1`, or TCP `8200` is blocked by firewall/SG |
 
 > **Docker Note:** If Jenkins runs in Docker (`jenkins-controller` / `jenkins-agent`), test `curl` from inside the container (`docker exec -it <container> curl -s http://<VAULT_IP>:8200/v1/sys/health`) to verify container-to-remote-host routing.
 
@@ -137,6 +169,55 @@ Once Vault is unsealed (`"sealed":false`), check these locations on the Vault se
    vault operator generate-root -decode="<ENCODED_TOKEN>" -otp="<OTP>"
    ```
    Verify it with `VAULT_TOKEN="<ROOT_TOKEN>" vault token lookup` before proceeding to Step 2.
+
+---
+
+## How to Log In to the HashiCorp Vault UI
+
+### 1. Enable the Vault Web UI (Server Config)
+
+Confirm `ui = true` is set in `/etc/vault.d/vault.hcl` on the Vault server:
+
+```hcl
+ui = true
+
+listener "tcp" {
+  address     = "0.0.0.0:8200"
+  tls_disable = 1 # Set to 0 and configure tls_cert_file / tls_key_file for HTTPS
+}
+```
+
+If you added `ui = true`, restart Vault and unseal it again:
+
+```bash
+sudo systemctl restart vault
+```
+
+Ensure inbound **TCP `8200`** is allowed from your browser's IP in the server firewall / AWS Security Group.
+
+### 2. Open the UI and Unseal (If Prompted)
+
+1. Open your browser and navigate to:
+   - `http://<VAULT_IP>:8200/ui` (or `https://<VAULT_IP>:8200/ui` if TLS is enabled; accept the self-signed certificate warning in lab setups).
+2. If Vault is **sealed**, the UI automatically opens the **Unseal Vault** screen — enter your threshold unseal keys (default **3 of 5**) one by one until Vault unseals.
+
+### 3. Sign In to the Vault UI
+
+On the **Sign in to Vault** screen, choose an authentication method:
+
+- **Token (Recommended for initial admin setup):**
+  1. Select **Method:** `Token`.
+  2. Paste your **Root Token** (or an admin/user token) into the **Token** field. *(See [Where to Find (or Regenerate) the Root Token](#where-to-find-or-regenerate-the-root-token) if you don't have it.)*
+  3. Click **Sign In**.
+- **Username & Password (`userpass` — optional for daily human access):**
+  If you prefer not to use the root token in the browser, enable `userpass` from the Vault CLI first:
+  ```bash
+  vault auth enable userpass
+  vault write auth/userpass/users/admin password="<STRONG_PASSWORD>" policies="default"
+  ```
+  Then select **Method:** `Username` in the UI, enter your username and password, and click **Sign In**.
+- **Other Methods (OIDC / LDAP / Okta):**
+  Select the configured method from the **Method** dropdown (AppRole is intended for automation like Jenkins rather than interactive browser logins).
 
 ---
 
@@ -314,6 +395,7 @@ withCredentials([
 | Issue | Cause | Fix |
 |---|---|---|
 | `"sealed": true` / HTTP `503` on `/v1/sys/health` | Vault is uninitialized or was sealed after a restart | Run `vault operator init` (if `"initialized":false`) or `vault operator unseal` with 3 unseal keys (see [Step 1](#handling-sealed-true-initialize--unseal)) |
+| Vault UI returns `404` or blank page | `ui = true` missing in `/etc/vault.d/vault.hcl` | Add `ui = true` in `/etc/vault.d/vault.hcl` and restart Vault (`sudo systemctl restart vault`) |
 | `403 permission denied` | Policy path missing `/data/` for KV v2 | Use `path "secret/data/jenkins/*"` in `jenkins-policy.hcl` |
 | Empty secret / `404` in `withVault` | Wrong `engineVersion` or `/data/` included in `Jenkinsfile` | Set `engineVersion: 2` and use `path: 'secret/jenkins/app'` (without `/data/`) |
 | Connection timed out / refused | Port `8200` blocked or Vault bound only to `127.0.0.1` | Open TCP `8200` in firewall/SG; verify Vault `listener` binds `0.0.0.0:8200` |
