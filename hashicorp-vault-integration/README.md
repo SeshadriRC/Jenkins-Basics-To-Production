@@ -39,6 +39,105 @@ A JSON response (containing `"initialized":true`, `"sealed":false`, etc.) confir
 
 > **Docker Note:** If Jenkins runs in Docker (`jenkins-controller` / `jenkins-agent`), test `curl` from inside the container (`docker exec -it <container> curl -s http://<VAULT_IP>:8200/v1/sys/health`) to verify container-to-remote-host routing.
 
+### Handling `"sealed": true` (Initialize & Unseal)
+
+In real deployments, Vault **always starts sealed** after installation or any server/container restart (unless Auto-Unseal is configured). If `/v1/sys/health` returns `"sealed":true` (HTTP `503`), Jenkins cannot authenticate or read secrets until Vault is unsealed.
+
+Check the exact state on the Vault server:
+
+```bash
+export VAULT_ADDR="http://127.0.0.1:8200" # Use https:// if TLS is configured
+vault status
+```
+
+#### Case A: `"initialized": false` and `"sealed": true` (Vault not initialized yet)
+
+Vault has never been initialized, so no unseal keys exist yet. Run `vault operator init` once on the Vault server:
+
+```bash
+vault operator init
+```
+
+This prints **5 Unseal Keys** and **1 Initial Root Token** (shown **only once**). Save them immediately in a secure location, then unseal Vault using Case B below.
+
+#### Case B: `"initialized": true` and `"sealed": true` (Vault initialized, currently sealed)
+
+Unseal Vault by providing the threshold number of unseal keys (default is **3 of 5**):
+
+```bash
+vault operator unseal <UNSEAL_KEY_1>
+vault operator unseal <UNSEAL_KEY_2>
+vault operator unseal <UNSEAL_KEY_3>
+```
+
+*(Alternatively, open `http://<VAULT_IP>:8200/ui` in your browser and enter the 3 keys, or call `curl -X PUT http://<VAULT_IP>:8200/v1/sys/unseal -d '{"key":"<UNSEAL_KEY>"}'` three times.)*
+
+Verify Vault is now ready:
+
+```bash
+curl -s http://<VAULT_IP>:8200/v1/sys/health
+# Expect HTTP 200 with "initialized":true and "sealed":false
+```
+
+#### Where to Check If You Don't See an `unseal_key`
+
+Vault **does not store unseal keys on the server**, and **there is no CLI command or API to view existing unseal keys** after `vault operator init` completes. Check the following places:
+
+1. **Check if Vault is actually uninitialized:** Run `curl -s http://<VAULT_IP>:8200/v1/sys/health` or `vault status`. If `"initialized":false`, run `vault operator init` to generate your keys for the first time.
+2. **Saved init output files:** Check common directories on the Vault server (`~/`, `/root/`, `/etc/vault.d/`, `/opt/vault/`) for files or directories saved during setup (for example `~/.vault-keys/init.json`, `vault-init.json`, `init.txt`, `keys.txt`, or `cluster-keys.json`).
+3. **Provisioning / container logs:** If Vault was started by a script, `cloud-init`, or container entrypoint, check `journalctl -u vault`, `docker logs <vault-container>`, or `/var/log/cloud-init-output.log`.
+4. **Kubernetes / Helm setups:** Check whether an init script saved keys to a secret (e.g., `kubectl get secrets -n <vault-namespace>`).
+5. **Password manager / teammate:** Ask whoever originally initialized the Vault server.
+6. **Auto-Unseal configurations:** If your Vault config (`/etc/vault.d/vault.hcl`) has a `seal "..."` stanza (AWS KMS, Azure Key Vault, GCP Cloud KMS), Vault uses Recovery Keys and unseals automatically. If it stays `"sealed":true`, inspect `journalctl -u vault` or `docker logs <vault-container>` for KMS permission or network errors.
+
+#### If Unseal Keys Are Permanently Lost (Lab / Fresh Setup Reset)
+
+You cannot unseal or rekey a sealed Vault without the unseal keys (even with a root token). If this is a **lab or fresh environment** with no secrets you need to keep, reset Vault's storage and re-initialize:
+
+1. Locate the storage path in `/etc/vault.d/vault.hcl` (look for `storage "file" { path = "..." }` or `storage "raft" { path = "..." }`), or inspect the Docker volume (`docker inspect <vault-container>`).
+2. Stop Vault: `sudo systemctl stop vault` (or `docker stop <vault-container>`).
+3. Wipe the storage directory (for example `sudo rm -rf /opt/vault/data/*`). **Warning:** This permanently deletes all existing secrets, policies, and AppRoles in Vault.
+4. Start Vault again: `sudo systemctl start vault` (or `docker start <vault-container>`).
+5. Run `vault operator init`, **save the new unseal keys and root token**, and unseal Vault with `vault operator unseal` (3 keys).
+
+#### Where to Find (or Regenerate) the Root Token
+
+Once Vault is unsealed (`"sealed":false`), check these locations on the Vault server for your root token:
+
+1. **Saved init keys file:** Look in the same file/directory where you found the unseal keys (e.g., `~/.vault-keys/init.json`) for `Initial Root Token:` or `"root_token"`:
+   ```bash
+   # If saved as JSON (e.g., ~/.vault-keys/init.json):
+   python3 -c 'import json; print(json.load(open("/home/ubuntu/.vault-keys/init.json"))["root_token"])'
+   # Or if saved as plain text:
+   grep -iE 'root|token' ~/.vault-keys*
+   ```
+   Validate the token against Vault (add `VAULT_SKIP_VERIFY=true` if using a self-signed TLS cert in a lab):
+   ```bash
+   export VAULT_ADDR="https://127.0.0.1:8200" # use http:// if TLS is disabled
+   export VAULT_SKIP_VERIFY=true
+   export VAULT_TOKEN="<ROOT_TOKEN>"
+   vault token lookup
+   ```
+2. **Existing Vault CLI session:** Check if a token is already cached in `~/.vault-token` or `$VAULT_TOKEN`:
+   ```bash
+   cat ~/.vault-token 2>/dev/null || echo "No ~/.vault-token"
+   ```
+3. **Generate a new Root Token (if lost, while Vault is unsealed):** As long as Vault is unsealed and you have the threshold number of unseal keys, you can create a new root token:
+   ```bash
+   export VAULT_ADDR="https://127.0.0.1:8200" # use http:// if TLS is disabled
+   # Add VAULT_SKIP_VERIFY=true if using a self-signed cert in a lab
+
+   # 1. Start generation (note the printed OTP and Nonce)
+   vault operator generate-root -init
+
+   # 2. Enter your unseal key(s) when prompted (note the Encoded Token)
+   vault operator generate-root -nonce="<NONCE>"
+
+   # 3. Decode the new root token
+   vault operator generate-root -decode="<ENCODED_TOKEN>" -otp="<OTP>"
+   ```
+   Verify it with `VAULT_TOKEN="<ROOT_TOKEN>" vault token lookup` before proceeding to Step 2.
+
 ---
 
 ## Step 2: Configure the Remote HashiCorp Vault Server
@@ -214,6 +313,7 @@ withCredentials([
 
 | Issue | Cause | Fix |
 |---|---|---|
+| `"sealed": true` / HTTP `503` on `/v1/sys/health` | Vault is uninitialized or was sealed after a restart | Run `vault operator init` (if `"initialized":false`) or `vault operator unseal` with 3 unseal keys (see [Step 1](#handling-sealed-true-initialize--unseal)) |
 | `403 permission denied` | Policy path missing `/data/` for KV v2 | Use `path "secret/data/jenkins/*"` in `jenkins-policy.hcl` |
 | Empty secret / `404` in `withVault` | Wrong `engineVersion` or `/data/` included in `Jenkinsfile` | Set `engineVersion: 2` and use `path: 'secret/jenkins/app'` (without `/data/`) |
 | Connection timed out / refused | Port `8200` blocked or Vault bound only to `127.0.0.1` | Open TCP `8200` in firewall/SG; verify Vault `listener` binds `0.0.0.0:8200` |
