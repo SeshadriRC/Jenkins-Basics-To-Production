@@ -280,8 +280,11 @@ vault write auth/approle/role/jenkins-role \
 vault read auth/approle/role/jenkins-role/role-id
 vault write -f auth/approle/role/jenkins-role/secret-id
 ```
+<img width="1501" height="518" alt="image" src="https://github.com/user-attachments/assets/ec7dbba7-3a1f-4950-8997-4c04e78ab86b" />
 
 Copy both the **`role_id`** and **`secret_id`** values for the next step.
+
+
 
 ---
 
@@ -306,6 +309,8 @@ Copy both the **`role_id`** and **`secret_id`** values for the next step.
    - **Path:** `approle` *(default AppRole mount path)*
    - **ID:** `vault-approle` *(referenced in your Jenkinsfile)*
 3. Click **Create**.
+
+<img width="1870" height="856" alt="image" src="https://github.com/user-attachments/assets/da29f876-9d61-4f56-b083-e8d86933131e" />
 
 ### 3. Configure Global Vault Settings (Optional)
 
