@@ -320,7 +320,7 @@ You can set defaults globally or override them in each `Jenkinsfile`:
 2. Set **Vault URL** to `http://<VAULT_IP>:8200` (or `https://<VAULT_DOMAIN>:8200`).
 3. Select **Vault Credential:** `vault-approle`.
 4. Set **Engine Version:** `2`.
-5. **TLS / HTTPS:** If Vault uses a self-signed certificate, upload the CA certificate under **TLS → Server Certificate** (or check **Skip SSL Verification** for lab environments only).
+5. **TLS / HTTPS:** If Vault uses a private/self-signed CA certificate, import the Root CA into Jenkins's Java truststore (`cacerts`) as described in [Fixing Vault TLS Certificate Trust](#fixing-vault-tls-certificate-trust-keep-ssl-verification-enabled) (or, for lab environments only, enable **Skip SSL verification** under **Advanced** — note that passing a `configuration` map in `Jenkinsfile` overrides the global setting unless `skipSslVerification: true` is also set in `configuration`).
 
 ---
 
@@ -404,5 +404,98 @@ withCredentials([
 | `403 permission denied` | Policy path missing `/data/` for KV v2 | Use `path "secret/data/jenkins/*"` in `jenkins-policy.hcl` |
 | Empty secret / `404` in `withVault` | Wrong `engineVersion` or `/data/` included in `Jenkinsfile` | Set `engineVersion: 2` and use `path: 'secret/jenkins/app'` (without `/data/`) |
 | Connection timed out / refused | Port `8200` blocked or Vault bound only to `127.0.0.1` | Open TCP `8200` in firewall/SG; verify Vault `listener` binds `0.0.0.0:8200` |
-| SSL handshake error | Self-signed Vault TLS cert not trusted by Jenkins JVM | Add Vault's CA cert in Jenkins **Vault Plugin → Server Certificate** |
+| `Waiting for next available executor` (Built-In Node offline) | `/tmp` (`tmpfs`) is under `TemporarySpaceMonitor`'s `1GiB` threshold | Lower **Free Temp Space Threshold** in **Manage Jenkins → Nodes → Configure Monitors** (or set `-Djava.io.tmpdir=/var/tmp` in `JAVA_OPTS` via `sudo systemctl edit jenkins`) and bring the node online |
+| `Client sent an HTTP request to an HTTPS server` | `vaultUrl` uses `http://` when Vault has TLS enabled | Change `vaultUrl` to `https://<VAULT_IP>:8200` |
+| `PKIX path building failed` / SSL handshake error | Self-signed/private Vault CA not trusted by Jenkins JVM, cert SAN IP mismatch (e.g. after EC2 public IP change), or `configuration` map in `Jenkinsfile` overrides global `skipSslVerification` | Either import Vault's Root CA into Jenkins JVM `cacerts` (and ensure cert SAN matches `<VAULT_IP>`), or pass `skipSslVerification: true` inside `configuration` in `Jenkinsfile` for lab setups |
 | Secrets printed in logs | Echoing transformed values or disabling masking | Never `echo` raw secrets; `withVault` masks exact injected values automatically |
+
+### Verifying the Vault TLS Certificate
+
+#### From the Jenkins Server (Remote Inspection)
+
+Inspect the live certificate, issuer, and Subject Alternative Names (SANs) served by Vault:
+
+```bash
+echo | openssl s_client -connect <VAULT_IP>:8200 2>/dev/null | openssl x509 -noout -subject -issuer -ext subjectAltName
+```
+
+*(Replace `-subject -issuer -ext subjectAltName` with `-text` to view full certificate details and validity dates.)*
+
+#### On the Vault Server (Local Inspection)
+
+1. Locate `tls_cert_file` and `tls_key_file` in `/etc/vault.d/vault.hcl`:
+   ```bash
+   grep -E 'tls_cert_file|tls_key_file|address' /etc/vault.d/vault.hcl
+   ```
+2. Inspect the certificate file on disk (confirm SANs include the current `<VAULT_IP>` and dates are valid):
+   ```bash
+   sudo openssl x509 -in <TLS_CERT_FILE> -noout -subject -issuer -dates -ext subjectAltName
+   ```
+3. Verify the server certificate against its Root CA file:
+   ```bash
+   sudo openssl verify -CAfile <CA_CERT_FILE> <TLS_CERT_FILE>
+   ```
+4. Test the local Vault TLS listener with the CA certificate:
+   ```bash
+   echo | openssl s_client -connect 127.0.0.1:8200 2>/dev/null | openssl x509 -noout -subject -issuer -dates -ext subjectAltName
+   curl -i --cacert <CA_CERT_FILE> https://<VAULT_IP>:8200/v1/sys/health
+   ```
+
+### Fixing Vault TLS Certificate Trust (Keep SSL Verification Enabled)
+
+If Jenkins fails with `PKIX path building failed` / `unable to find valid certification path to requested target` (or a SAN IP mismatch after the Vault server's public IP changes), follow these steps to keep TLS verification enabled:
+
+#### 1. Reissue the Vault Server Certificate (on the Vault Server)
+
+Ensure the Vault server certificate's Subject Alternative Name (SAN) includes the current IP/hostname Jenkins connects to:
+
+1. Locate `tls_cert_file` and `tls_key_file` in `/etc/vault.d/vault.hcl` and locate your Root CA cert and key (`<CA_CERT_FILE>`, `<CA_KEY_FILE>`):
+   ```bash
+   grep -E 'tls_cert_file|tls_key_file|address' /etc/vault.d/vault.hcl
+   ```
+2. Create an OpenSSL extensions file containing Vault's current IPs (and DNS name if applicable), generate a CSR from `<TLS_KEY_FILE>` (or a new key), and sign it with your Root CA:
+   ```bash
+   printf '%s\n' \
+     'basicConstraints=CA:FALSE' \
+     'keyUsage = digitalSignature, keyEncipherment' \
+     'extendedKeyUsage = serverAuth' \
+     'subjectAltName = IP:127.0.0.1,IP:<VAULT_PRIVATE_IP>,IP:<VAULT_PUBLIC_IP>' \
+     > vault-ext.cnf
+
+   # Create CSR using the existing private key (or generate a new key first)
+   sudo openssl req -new -key <TLS_KEY_FILE> -subj "/CN=<VAULT_PUBLIC_IP>" -out vault.csr
+
+   # Sign CSR with your Root CA
+   sudo openssl x509 -req -in vault.csr -CA <CA_CERT_FILE> -CAkey <CA_KEY_FILE> -CAcreateserial \
+     -out <TLS_CERT_FILE> -days 365 -sha256 -extfile vault-ext.cnf
+
+   sudo chown vault:vault <TLS_CERT_FILE> <TLS_KEY_FILE>
+   ```
+3. Restart Vault and unseal it if prompted (`sudo systemctl restart vault`), then verify the served certificate:
+   ```bash
+   sudo openssl x509 -in <TLS_CERT_FILE> -noout -subject -issuer -ext subjectAltName
+   curl -i --cacert <CA_CERT_FILE> https://<VAULT_PUBLIC_IP>:8200/v1/sys/health
+   ```
+
+#### 2. Trust the Root CA in Jenkins's Java Truststore (on the Jenkins Server)
+
+1. Copy `<CA_CERT_FILE>` from the Vault server to the Jenkins server (for example `/tmp/vault-root-ca.crt`).
+2. Import the Root CA into Jenkins's JVM `cacerts` (default keystore password is `changeit`):
+   ```bash
+   sudo keytool -importcert -noprompt -trustcacerts \
+     -alias vault-root-ca \
+     -file /tmp/vault-root-ca.crt \
+     -keystore /etc/ssl/certs/java/cacerts \
+     -storepass changeit
+   ```
+   *(Optional: also run `sudo cp /tmp/vault-root-ca.crt /usr/local/share/ca-certificates/vault-root-ca.crt && sudo update-ca-certificates` so OS tools like `curl` trust it without `--cacert`.)*
+3. Restart Jenkins so the JVM reloads `cacerts`:
+   ```bash
+   sudo systemctl restart jenkins
+   ```
+4. Verify TLS connectivity from the Jenkins server and update `vaultUrl` in `Jenkinsfile` (or Jenkins Global Config) to `https://<VAULT_PUBLIC_IP>:8200`:
+   ```bash
+   echo | openssl s_client -connect <VAULT_PUBLIC_IP>:8200 2>/dev/null | openssl x509 -noout -subject -issuer -ext subjectAltName
+   curl -i --cacert /tmp/vault-root-ca.crt https://<VAULT_PUBLIC_IP>:8200/v1/sys/health
+   ```
+   Uncheck **Skip SSL verification** in **Manage Jenkins → System → Vault Plugin → Advanced** (and remove `skipSslVerification: true` from `Jenkinsfile` if set) and re-run the pipeline.
