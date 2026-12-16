@@ -1,0 +1,37 @@
+pipeline {
+    agent any
+
+    stages {
+        stage('Fetch Dynamic Short-Lived AWS STS Credentials') {
+            steps {
+                script {
+                    def secrets = [
+                        [
+                            // Dynamic secrets engines use KV v1-style response layout (data.* directly)
+                            path: 'aws/sts/jenkins-deploy',
+                            engineVersion: 1,
+                            secretValues: [
+                                [envVar: 'AWS_ACCESS_KEY_ID', vaultKey: 'access_key'],
+                                [envVar: 'AWS_SECRET_ACCESS_KEY', vaultKey: 'secret_key'],
+                                [envVar: 'AWS_SESSION_TOKEN', vaultKey: 'security_token']
+                            ]
+                        ]
+                    ]
+
+                    def configuration = [
+                        // Replace <VAULT_IP> with your Vault server IP or hostname
+                        vaultUrl: 'https://<VAULT_IP>:8200',
+                        vaultCredentialId: 'vault-approle-aws',
+                        engineVersion: 1
+                    ]
+
+                    withVault([configuration: configuration, vaultSecrets: secrets]) {
+                        sh '''
+                            aws sts get-caller-identity
+                        '''
+                    }
+                }
+            }
+        }
+    }
+}

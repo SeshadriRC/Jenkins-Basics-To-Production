@@ -1,0 +1,56 @@
+pipeline {
+    agent any
+
+    environment {
+        // Replace <VAULT_IP> with your Vault server IP or hostname
+        VAULT_ADDR = 'https://<VAULT_IP>:8200'
+    }
+
+    stages {
+        stage('Encrypt and Decrypt via Vault Transit') {
+            steps {
+                // Create Secret text credentials 'vault-role-id' and 'vault-secret-id' in Jenkins
+                withCredentials([
+                    string(credentialsId: 'vault-role-id', variable: 'VAULT_ROLE_ID'),
+                    string(credentialsId: 'vault-secret-id', variable: 'VAULT_SECRET_ID')
+                ]) {
+                    sh '''
+                        set -euo pipefail
+
+                        # 1. Authenticate to Vault via AppRole HTTP API (no vault CLI required)
+                        VAULT_TOKEN=$(curl -sS --fail-with-body \
+                            -X POST "$VAULT_ADDR/v1/auth/approle/login" \
+                            -H "Content-Type: application/json" \
+                            -d "{\"role_id\":\"$VAULT_ROLE_ID\",\"secret_id\":\"$VAULT_SECRET_ID\"}" \
+                            | python3 -c "import sys,json; print(json.load(sys.stdin)['auth']['client_token'])")
+
+                        # 2. Base64-encode sample payload and encrypt via Vault Transit
+                        PLAINTEXT_B64=$(printf 'build-artifact-secret-config' | base64 -w0)
+                        CIPHERTEXT=$(curl -sS --fail-with-body \
+                            -X POST "$VAULT_ADDR/v1/transit/encrypt/jenkins-key" \
+                            -H "X-Vault-Token: $VAULT_TOKEN" \
+                            -H "Content-Type: application/json" \
+                            -d "{\"plaintext\":\"$PLAINTEXT_B64\"}" \
+                            | python3 -c "import sys,json; print(json.load(sys.stdin)['data']['ciphertext'])")
+
+                        echo "Encrypted ciphertext (safe to store): $CIPHERTEXT"
+
+                        # 3. Decrypt back via Vault Transit
+                        DECODED=$(curl -sS --fail-with-body \
+                            -X POST "$VAULT_ADDR/v1/transit/decrypt/jenkins-key" \
+                            -H "X-Vault-Token: $VAULT_TOKEN" \
+                            -H "Content-Type: application/json" \
+                            -d "{\"ciphertext\":\"$CIPHERTEXT\"}" \
+                            | python3 -c "import sys,json,base64; pt=json.load(sys.stdin)['data']['plaintext']; print(base64.b64decode(pt).decode())")
+
+                        echo "Decrypted round-trip check length: ${#DECODED}"
+
+                        # 4. Revoke the short-lived token cleanly
+                        curl -sS -X POST "$VAULT_ADDR/v1/auth/token/revoke-self" \
+                            -H "X-Vault-Token: $VAULT_TOKEN" >/dev/null
+                    '''
+                }
+            }
+        }
+    }
+}

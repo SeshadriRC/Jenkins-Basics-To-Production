@@ -1,0 +1,54 @@
+pipeline {
+    agent any
+
+    stages {
+        stage('Run App with Injected Env Secrets') {
+            steps {
+                script {
+                    def secrets = [
+                        [
+                            path: 'secret/jenkins/app',
+                            engineVersion: 2,
+                            secretValues: [
+                                [envVar: 'DB_USER', vaultKey: 'DB_USER'],
+                                [envVar: 'DB_PASS', vaultKey: 'DB_PASS']
+                            ]
+                        ]
+                    ]
+
+                    def configuration = [
+                        // Replace <VAULT_IP> with your Vault server IP or hostname
+                        vaultUrl: 'https://<VAULT_IP>:8200',
+                        vaultCredentialId: 'vault-approle',
+                        engineVersion: 2
+                    ]
+
+                    withVault([configuration: configuration, vaultSecrets: secrets]) {
+                        sh '''
+                            set -euo pipefail
+                            export APP_ENV="practice"
+
+                            # Option A: Pass secrets directly via env vars to Python
+                            python3 hashicorp-vault-practice/04-app-config-injection/app.py
+
+                            # Option B: If an app needs a temporary .env file, restrict permissions
+                            # and always delete it in post { always { ... } }
+                            umask 077
+                            cat > .env.runtime <<EOF
+DB_USER=$DB_USER
+DB_PASS=$DB_PASS
+EOF
+                            ls -l .env.runtime
+                        '''
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            sh 'rm -f .env.runtime'
+        }
+    }
+}

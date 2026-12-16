@@ -1,0 +1,53 @@
+pipeline {
+    agent any
+
+    parameters {
+        choice(
+            name: 'ENV',
+            choices: ['dev', 'prod'],
+            description: 'Target environment whose secrets should be fetched from Vault'
+        )
+    }
+
+    stages {
+        stage('Fetch Environment Secrets') {
+            steps {
+                script {
+                    // Use the matching AppRole credential per environment
+                    def credId = (params.ENV == 'prod') ? 'vault-approle-prod' : 'vault-approle-dev'
+
+                    def secrets = [
+                        [
+                            path: "secret/jenkins/${params.ENV}/app",
+                            engineVersion: 2,
+                            secretValues: [
+                                [envVar: 'DB_HOST', vaultKey: 'DB_HOST'],
+                                [envVar: 'DB_USER', vaultKey: 'DB_USER'],
+                                [envVar: 'DB_PASS', vaultKey: 'DB_PASS'],
+                                [envVar: 'FEATURE_FLAG', vaultKey: 'FEATURE_FLAG', isRequired: false]
+                            ]
+                        ]
+                    ]
+
+                    def configuration = [
+                        // Replace <VAULT_IP> with your Vault server IP or hostname
+                        vaultUrl: 'https://<VAULT_IP>:8200',
+                        vaultCredentialId: credId,
+                        engineVersion: 2
+                    ]
+
+                    withVault([configuration: configuration, vaultSecrets: secrets]) {
+                        sh '''
+                            echo "Running deployment checks for ENV=${ENV}"
+                            echo "DB_HOST=$DB_HOST"
+                            echo "DB_USER=$DB_USER"
+                            echo "FEATURE_FLAG=${FEATURE_FLAG:-not-set}"
+                            # Jenkins masks secret values in console logs if printed
+                            echo "Verify DB_PASS length without printing value: ${#DB_PASS}"
+                        '''
+                    }
+                }
+            }
+        }
+    }
+}

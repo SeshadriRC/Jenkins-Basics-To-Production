@@ -1,0 +1,32 @@
+pipeline {
+    agent any
+
+    stages {
+        stage('Use Global Vault Configuration') {
+            steps {
+                script {
+                    // When 'Vault URL' and 'Vault Credential' are set under
+                    // Manage Jenkins -> System -> Vault Plugin, you only need
+                    // to declare vaultSecrets here.
+                    def secrets = [
+                        [
+                            path: 'secret/jenkins/app',
+                            engineVersion: 2,
+                            secretValues: [
+                                [envVar: 'DB_USER', vaultKey: 'DB_USER'],
+                                [envVar: 'DB_PASS', vaultKey: 'DB_PASS']
+                            ]
+                        ]
+                    ]
+
+                    withVault([vaultSecrets: secrets]) {
+                        sh '''
+                            echo "Authenticated using hardened AppRole from Global Vault Plugin settings."
+                            echo "DB_USER=$DB_USER (DB_PASS length: ${#DB_PASS})"
+                        '''
+                    }
+                }
+            }
+        }
+    }
+}

@@ -26,6 +26,7 @@ This repository is your one-stop hub for all the Jenkins pipelines, configuratio
 - [Ultimate Project](https://github.com/SeshadriRC/Jenkins-Basics-To-Production/tree/main/Project%2001)
 - [Hands-on DevSecOps Lab (my-practice)](my-practice/README.md)
 - [HashiCorp Vault Integration](hashicorp-vault-integration/README.md)
+- [HashiCorp Vault Practice Labs](hashicorp-vault-practice/README.md)
   
 ---
 

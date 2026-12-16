@@ -1,0 +1,36 @@
+pipeline {
+    agent any
+
+    stages {
+        stage('Fetch Active Secret Version') {
+            steps {
+                script {
+                    def secrets = [
+                        [
+                            path: 'secret/jenkins/app',
+                            engineVersion: 2,
+                            secretValues: [
+                                [envVar: 'API_KEY', vaultKey: 'API_KEY'],
+                                [envVar: 'RELEASE_TAG', vaultKey: 'RELEASE_TAG']
+                            ]
+                        ]
+                    ]
+
+                    def configuration = [
+                        // Replace <VAULT_IP> with your Vault server IP or hostname
+                        vaultUrl: 'https://<VAULT_IP>:8200',
+                        vaultCredentialId: 'vault-approle',
+                        engineVersion: 2
+                    ]
+
+                    withVault([configuration: configuration, vaultSecrets: secrets]) {
+                        sh '''
+                            echo "Deploying with RELEASE_TAG=$RELEASE_TAG"
+                            echo "API_KEY char count: ${#API_KEY}"
+                        '''
+                    }
+                }
+            }
+        }
+    }
+}
