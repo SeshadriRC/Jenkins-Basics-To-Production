@@ -452,12 +452,16 @@ If Jenkins fails with `PKIX path building failed` / `unable to find valid certif
 
 Ensure the Vault server certificate's Subject Alternative Name (SAN) includes the current IP/hostname Jenkins connects to:
 
-1. Locate `tls_cert_file` and `tls_key_file` in `/etc/vault.d/vault.hcl` and locate your Root CA cert and key (`<CA_CERT_FILE>`, `<CA_KEY_FILE>`):
+1. Locate `tls_cert_file` (`<TLS_CERT_FILE>`, e.g. `/opt/vault/tls/tls.crt`) and `tls_key_file` (`<TLS_KEY_FILE>`, e.g. `/opt/vault/tls/tls.key`) in `/etc/vault.d/vault.hcl`, along with your **Root CA** cert and key (`<CA_CERT_FILE>` / `<CA_KEY_FILE>`, e.g. `/opt/vault/tls/ca.crt` and `/opt/vault/tls/ca.key`):
    ```bash
-   grep -E 'tls_cert_file|tls_key_file|address' /etc/vault.d/vault.hcl
+   sudo grep -E 'tls_cert_file|tls_key_file|address' /etc/vault.d/vault.hcl
+   sudo ls -la /opt/vault/tls/
    ```
-2. Create an OpenSSL extensions file containing Vault's current IPs (and DNS name if applicable), generate a CSR from `<TLS_KEY_FILE>` (or a new key), and sign it with your Root CA:
+   > **Note:** `<TLS_CERT_FILE>` (`tls.crt`) is Vault's **server** certificate (the `-out` target below), whereas `<CA_CERT_FILE>` (`ca.crt`) is the **Root CA** certificate passed to `-CA`. Do not pass `tls.crt` as `-CA`.
+2. Back up `<TLS_CERT_FILE>`, create an OpenSSL extensions file containing Vault's current IPs (and DNS name if applicable), generate a CSR from `<TLS_KEY_FILE>`, and sign it with your Root CA:
    ```bash
+   sudo cp <TLS_CERT_FILE> <TLS_CERT_FILE>.bak
+
    printf '%s\n' \
      'basicConstraints=CA:FALSE' \
      'keyUsage = digitalSignature, keyEncipherment' \
@@ -465,10 +469,10 @@ Ensure the Vault server certificate's Subject Alternative Name (SAN) includes th
      'subjectAltName = IP:127.0.0.1,IP:<VAULT_PRIVATE_IP>,IP:<VAULT_PUBLIC_IP>' \
      > vault-ext.cnf
 
-   # Create CSR using the existing private key (or generate a new key first)
+   # Create CSR using Vault's existing server key
    sudo openssl req -new -key <TLS_KEY_FILE> -subj "/CN=<VAULT_PUBLIC_IP>" -out vault.csr
 
-   # Sign CSR with your Root CA
+   # Sign CSR with your Root CA (ca.crt / ca.key) and write -out <TLS_CERT_FILE>
    sudo openssl x509 -req -in vault.csr -CA <CA_CERT_FILE> -CAkey <CA_KEY_FILE> -CAcreateserial \
      -out <TLS_CERT_FILE> -days 365 -sha256 -extfile vault-ext.cnf
 
@@ -483,13 +487,15 @@ Ensure the Vault server certificate's Subject Alternative Name (SAN) includes th
 #### 2. Trust the Root CA in Jenkins's Java Truststore (on the Jenkins Server)
 
 1. Copy `<CA_CERT_FILE>` from the Vault server to the Jenkins server (for example `/tmp/vault-root-ca.crt`).
-2. Import the Root CA into Jenkins's JVM `cacerts` (default keystore password is `changeit`):
+2. Import the Root CA into Jenkins's JVM `cacerts` (default keystore password is `changeit`) and verify the alias:
    ```bash
    sudo keytool -importcert -noprompt -trustcacerts \
      -alias vault-root-ca \
      -file /tmp/vault-root-ca.crt \
      -keystore /etc/ssl/certs/java/cacerts \
      -storepass changeit
+
+   keytool -list -keystore /etc/ssl/certs/java/cacerts -storepass changeit -alias vault-root-ca
    ```
    *(Optional: also run `sudo cp /tmp/vault-root-ca.crt /usr/local/share/ca-certificates/vault-root-ca.crt && sudo update-ca-certificates` so OS tools like `curl` trust it without `--cacert`.)*
 3. Restart Jenkins so the JVM reloads `cacerts`:
