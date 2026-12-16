@@ -366,6 +366,9 @@ pipeline {
 }
 ```
 
+<img width="1917" height="947" alt="image" src="https://github.com/user-attachments/assets/4a14547f-1f8b-4a8c-a48a-276c850722c3" />
+
+
 ---
 
 ## Alternative: CLI-Based Integration (Without Plugin)
