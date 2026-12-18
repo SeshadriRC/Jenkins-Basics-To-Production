@@ -36,30 +36,40 @@ Note down the agent's **Public IP** (for your SSH setup session) and **Private I
 SSH into the newly created agent EC2 from your workstation:
 
 ```bash
+# Connect to the new agent EC2 instance via SSH using your AWS key pair
 ssh -i /path/to/your-key.pem ubuntu@<AGENT_PUBLIC_IP>
 ```
 
 1. **Update packages and install Java 21 (matching the controller) and Git:**
 
    ```bash
+   # Refresh apt package index and upgrade existing system packages
    sudo apt update && sudo apt upgrade -y
+   # Install fontconfig (needed by Java), OpenJDK 21 runtime, and Git
    sudo apt install -y fontconfig openjdk-21-jre git
+   # Confirm Java 21 is installed and active
    java -version
    ```
 
 2. **Create a dedicated `jenkins` user and agent workspace directory:**
 
    ```bash
+   # Create a system user named 'jenkins' with a home directory and bash shell
    sudo useradd -m -s /bin/bash jenkins
+   # Create the remote root directory where Jenkins stores workspaces and agent jars
    sudo mkdir -p /home/jenkins/agent
+   # Give the 'jenkins' user ownership of its home and agent directories
    sudo chown -R jenkins:jenkins /home/jenkins
    ```
 
 3. *(Optional)* **Install Docker if your pipelines will build or run containers on this agent:**
 
    ```bash
+   # Install the Docker engine package from Ubuntu repositories
    sudo apt install -y docker.io
+   # Add 'jenkins' to the 'docker' group so pipelines can run docker without sudo
    sudo usermod -aG docker jenkins
+   # Start Docker immediately and enable it to start automatically on boot
    sudo systemctl enable --now docker
    ```
 
@@ -72,7 +82,9 @@ Jenkins connects to the agent over SSH using a private key stored in Jenkins Cre
 1. **On the Jenkins Controller EC2**, generate a dedicated SSH keypair:
 
    ```bash
+   # Generate an Ed25519 SSH keypair with no passphrase for automated Jenkins agent login
    ssh-keygen -t ed25519 -f ~/.ssh/jenkins_agent_key -N "" -C "jenkins-controller"
+   # Print the public key so you can copy it to the agent EC2
    cat ~/.ssh/jenkins_agent_key.pub
    ```
 
@@ -81,15 +93,20 @@ Jenkins connects to the agent over SSH using a private key stored in Jenkins Cre
 2. **On the Agent EC2**, add the public key to `/home/jenkins/.ssh/authorized_keys`:
 
    ```bash
+   # Create the .ssh directory under /home/jenkins as the 'jenkins' user
    sudo -u jenkins mkdir -p /home/jenkins/.ssh
+   # Restrict .ssh directory permissions to owner-only (required by OpenSSH)
    sudo -u jenkins chmod 700 /home/jenkins/.ssh
+   # Write the controller's public key into the agent's authorized_keys file
    echo "<PASTE_PUBLIC_KEY_HERE>" | sudo -u jenkins tee /home/jenkins/.ssh/authorized_keys
+   # Restrict authorized_keys permissions to owner read/write only (required by OpenSSH)
    sudo -u jenkins chmod 600 /home/jenkins/.ssh/authorized_keys
    ```
 
 3. **Test SSH connectivity from the Controller EC2** before touching the Jenkins UI:
 
    ```bash
+   # Verify the controller can SSH into the agent as 'jenkins' over its Private IP
    ssh -i ~/.ssh/jenkins_agent_key jenkins@<AGENT_PRIVATE_IP>
    ```
 
@@ -109,6 +126,7 @@ Jenkins connects to the agent over SSH using a private key stored in Jenkins Cre
    - **Username:** `jenkins`
    - **Private Key:** Select **Enter directly** → **Add**, then paste the contents of `~/.ssh/jenkins_agent_key` from the controller:
      ```bash
+     # Display the private key on the controller to paste into Jenkins Credentials
      cat ~/.ssh/jenkins_agent_key
      ```
    - Click **Create**.
@@ -144,15 +162,20 @@ Create a new **Pipeline** job in Jenkins and run the following Jenkinsfile to co
 ```groovy
 pipeline {
     agent {
+        // Schedule this pipeline only on nodes carrying the 'ec2-agent' label
         label 'ec2-agent'
     }
     stages {
         stage('Verify EC2 Agent') {
             steps {
                 sh '''
+                    # Confirm the hostname of the EC2 instance running this build
                     echo "Running on host: $(hostname)"
+                    # Confirm the OS user executing the pipeline commands ('jenkins')
                     echo "User: $(whoami)"
+                    # Confirm the Private IP matches the new agent EC2
                     echo "Private IP: $(hostname -I)"
+                    # Verify Java and Git are available in PATH on the agent
                     java -version
                     git --version
                 '''
