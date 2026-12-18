@@ -414,6 +414,8 @@ withCredentials([
 
 ### Verifying the Vault TLS Certificate
 
+> **New to TLS certificates?** See [vault-tls-certificates-explained.md](./vault-tls-certificates-explained.md) for a step-by-step breakdown of how the Root CA, server certificate, SANs, and Java `cacerts` truststore work together.
+
 #### From the Jenkins Server (Remote Inspection)
 
 Inspect the live certificate, issuer, and Subject Alternative Names (SANs) served by Vault:
