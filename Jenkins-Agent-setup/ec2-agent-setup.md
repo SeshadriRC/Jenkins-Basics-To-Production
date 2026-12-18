@@ -206,6 +206,7 @@ Check **Console Output** for `Running on ec2-agent-1` and verify the printed hos
 ## Troubleshooting
 
 - **Connection timed out:** Confirm port `22` is allowed in the agent's Security Group from the controller's Security Group or Private IP, and verify you used the agent's Private IP (same VPC).
+- **`Server rejected the 1 private key(s) for ...` / `Authentication failed`:** Linux usernames are case-sensitive—check that the **Username** in Jenkins Credentials (`ec2-agent-ssh-key`) is lowercase `jenkins` (not `Jenkins`) and matches the OS user on the agent EC2.
 - **Permission denied (publickey):** Confirm `/home/jenkins/.ssh` has permissions `700`, `/home/jenkins/.ssh/authorized_keys` has permissions `600`, and both are owned by `jenkins:jenkins`.
 - **Java / Remoting launch failure:** Ensure Java 21 is installed on the agent and `java -version` succeeds when run as the `jenkins` user.
 - **Docker permission denied:** Ensure `sudo usermod -aG docker jenkins` was run and disconnect/reconnect the agent in Jenkins UI so the new group membership takes effect.
