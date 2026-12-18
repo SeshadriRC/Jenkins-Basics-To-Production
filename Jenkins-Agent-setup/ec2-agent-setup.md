@@ -166,6 +166,8 @@ Jenkins connects to the agent over SSH using a private key stored in Jenkins Cre
 <img width="1917" height="876" alt="image" src="https://github.com/user-attachments/assets/e3a321cc-61bc-4af4-829f-f0526509ffaf" />
 <img width="1917" height="846" alt="image" src="https://github.com/user-attachments/assets/fa645650-1469-42d4-b10c-c433621d5bf3" />
 <img width="1917" height="796" alt="image" src="https://github.com/user-attachments/assets/e0fb87f8-1c01-407f-bf2f-c9a46dcc9bbf" />
+<img width="1902" height="745" alt="image" src="https://github.com/user-attachments/assets/a6b39d3a-fb1b-4932-b4a5-1c4424948a78" />
+<img width="1912" height="677" alt="image" src="https://github.com/user-attachments/assets/6c57724e-d345-42ab-8a38-ca85429d98bf" />
 
 ---
 
@@ -200,6 +202,8 @@ pipeline {
 ```
 
 Check **Console Output** for `Running on ec2-agent-1` and verify the printed hostname and Private IP match your new EC2 instance.
+
+<img width="1917" height="977" alt="image" src="https://github.com/user-attachments/assets/7c7cedf9-6c6c-43f8-a76a-52f5ede82893" />
 
 ---
 
