@@ -1,0 +1,174 @@
+# Provisioning an AWS EC2 Instance as a Jenkins Agent (SSH Launch Method)
+
+This guide walks step by step through provisioning a separate AWS EC2 instance and connecting it to your Jenkins Controller as a permanent **SSH Build Agent**.
+
+---
+
+## Prerequisites
+
+- A running **Jenkins Controller** (for example, Ubuntu EC2 running Jenkins on port `8080` with **Java 21**).
+- The **SSH Build Agents** plugin installed on Jenkins (**Manage Jenkins** → **Plugins** → **Installed plugins**).
+- Access to the AWS Console (or AWS CLI) in the **same VPC** as your Jenkins Controller.
+
+---
+
+## Step 1: Provision the Agent EC2 Instance (AWS Console)
+
+Launch a new EC2 instance in the **same VPC** as your Jenkins Controller so they can communicate over Private IPs:
+
+1. **Name:** `jenkins-agent-1`
+2. **AMI:** Ubuntu Server 24.04 LTS (matching your controller OS)
+3. **Instance Type:** `t3.small` or `t3.medium`
+   > **Note:** `t3.micro` works for simple shell/Git tests, but Maven, Node, or Docker builds often run out of memory on 1 GB RAM.
+4. **Key Pair:** Select an existing `.pem` key pair (or create a new one) so you can SSH in for initial setup.
+5. **Network & Security Group (`jenkins-agent-sg`):**
+   - **Inbound rule 1:** `SSH (22)` from **My IP** (for your initial setup)
+   - **Inbound rule 2:** `SSH (22)` from **your Jenkins Controller's Security Group** (or `<CONTROLLER_PRIVATE_IP>/32`) so Jenkins can connect to the agent
+   - **Outbound rules:** Allow all traffic (default, required for `apt`, Git, Docker image pulls, etc.)
+6. **Storage:** `20 GB` gp3 (recommended if installing Docker or build toolchains).
+
+Note down the agent's **Public IP** (for your SSH setup session) and **Private IP** (for Jenkins controller-to-agent communication).
+
+---
+
+## Step 2: Prepare the Agent EC2 Instance
+
+SSH into the newly created agent EC2 from your workstation:
+
+```bash
+ssh -i /path/to/your-key.pem ubuntu@<AGENT_PUBLIC_IP>
+```
+
+1. **Update packages and install Java 21 (matching the controller) and Git:**
+
+   ```bash
+   sudo apt update && sudo apt upgrade -y
+   sudo apt install -y fontconfig openjdk-21-jre git
+   java -version
+   ```
+
+2. **Create a dedicated `jenkins` user and agent workspace directory:**
+
+   ```bash
+   sudo useradd -m -s /bin/bash jenkins
+   sudo mkdir -p /home/jenkins/agent
+   sudo chown -R jenkins:jenkins /home/jenkins
+   ```
+
+3. *(Optional)* **Install Docker if your pipelines will build or run containers on this agent:**
+
+   ```bash
+   sudo apt install -y docker.io
+   sudo usermod -aG docker jenkins
+   sudo systemctl enable --now docker
+   ```
+
+---
+
+## Step 3: Set Up SSH Key Authentication (Controller → Agent)
+
+Jenkins connects to the agent over SSH using a private key stored in Jenkins Credentials.
+
+1. **On the Jenkins Controller EC2**, generate a dedicated SSH keypair:
+
+   ```bash
+   ssh-keygen -t ed25519 -f ~/.ssh/jenkins_agent_key -N "" -C "jenkins-controller"
+   cat ~/.ssh/jenkins_agent_key.pub
+   ```
+
+   Copy the full output of `jenkins_agent_key.pub`.
+
+2. **On the Agent EC2**, add the public key to `/home/jenkins/.ssh/authorized_keys`:
+
+   ```bash
+   sudo -u jenkins mkdir -p /home/jenkins/.ssh
+   sudo -u jenkins chmod 700 /home/jenkins/.ssh
+   echo "<PASTE_PUBLIC_KEY_HERE>" | sudo -u jenkins tee /home/jenkins/.ssh/authorized_keys
+   sudo -u jenkins chmod 600 /home/jenkins/.ssh/authorized_keys
+   ```
+
+3. **Test SSH connectivity from the Controller EC2** before touching the Jenkins UI:
+
+   ```bash
+   ssh -i ~/.ssh/jenkins_agent_key jenkins@<AGENT_PRIVATE_IP>
+   ```
+
+   Accept the host fingerprint prompt if asked. Once you get a shell prompt as `jenkins@...`, type `exit` to return to the controller.
+
+---
+
+## Step 4: Add Credentials & Register the Node in Jenkins UI
+
+1. **Verify the SSH Build Agents plugin:**
+   - Navigate to **Manage Jenkins** → **Plugins** → **Installed plugins** and verify **SSH Build Agents** is installed (otherwise install it from **Available plugins**).
+
+2. **Add the SSH Private Key to Jenkins Credentials:**
+   - Navigate to **Manage Jenkins** → **Credentials** → **System** → **Global credentials (unrestricted)** → **Add Credentials**
+   - **Kind:** `SSH Username with private key`
+   - **ID:** `ec2-agent-ssh-key`
+   - **Username:** `jenkins`
+   - **Private Key:** Select **Enter directly** → **Add**, then paste the contents of `~/.ssh/jenkins_agent_key` from the controller:
+     ```bash
+     cat ~/.ssh/jenkins_agent_key
+     ```
+   - Click **Create**.
+
+3. **Create the Agent Node:**
+   - Navigate to **Manage Jenkins** → **Nodes** → **New Node**
+   - **Node name:** `ec2-agent-1`
+   - Select **Permanent Agent** → Click **Create**
+   - Configure the node fields:
+     - **Number of executors:** `2`
+     - **Remote root directory:** `/home/jenkins/agent`
+     - **Labels:** `ec2-agent linux`
+     - **Usage:** *Only build jobs with label expressions matching this node* (recommended for practice so jobs target this node explicitly)
+     - **Launch method:** **Launch agents via SSH**
+       - **Host:** `<AGENT_PRIVATE_IP>`
+       - **Credentials:** `jenkins` (`ec2-agent-ssh-key`)
+       - **Host Key Verification Strategy:** `Manually trusted key Verification Strategy` (or `Non verifying Verification Strategy` for quick lab practice)
+   - Click **Save**.
+
+4. **Verify Node Connection:**
+   - Open `ec2-agent-1` under **Nodes** → **Log**.
+   - Within a few seconds, the log should end with:
+     ```text
+     Agent successfully connected and online
+     ```
+
+---
+
+## Step 5: Verify with a Test Pipeline
+
+Create a new **Pipeline** job in Jenkins and run the following Jenkinsfile to confirm builds execute on the new EC2 agent rather than the `built-in` controller node:
+
+```groovy
+pipeline {
+    agent {
+        label 'ec2-agent'
+    }
+    stages {
+        stage('Verify EC2 Agent') {
+            steps {
+                sh '''
+                    echo "Running on host: $(hostname)"
+                    echo "User: $(whoami)"
+                    echo "Private IP: $(hostname -I)"
+                    java -version
+                    git --version
+                '''
+            }
+        }
+    }
+}
+```
+
+Check **Console Output** for `Running on ec2-agent-1` and verify the printed hostname and Private IP match your new EC2 instance.
+
+---
+
+## Troubleshooting
+
+- **Connection timed out:** Confirm port `22` is allowed in the agent's Security Group from the controller's Security Group or Private IP, and verify you used the agent's Private IP (same VPC).
+- **Permission denied (publickey):** Confirm `/home/jenkins/.ssh` has permissions `700`, `/home/jenkins/.ssh/authorized_keys` has permissions `600`, and both are owned by `jenkins:jenkins`.
+- **Java / Remoting launch failure:** Ensure Java 21 is installed on the agent and `java -version` succeeds when run as the `jenkins` user.
+- **Docker permission denied:** Ensure `sudo usermod -aG docker jenkins` was run and disconnect/reconnect the agent in Jenkins UI so the new group membership takes effect.
