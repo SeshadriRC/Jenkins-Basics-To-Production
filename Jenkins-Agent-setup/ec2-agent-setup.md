@@ -118,6 +118,9 @@ Jenkins connects to the agent over SSH using a private key stored in Jenkins Cre
 
 1. **Verify the SSH Build Agents plugin:**
    - Navigate to **Manage Jenkins** → **Plugins** → **Installed plugins** and verify **SSH Build Agents** is installed (otherwise install it from **Available plugins**).
+  
+   <img width="1917" height="663" alt="image" src="https://github.com/user-attachments/assets/52a4857e-08c9-4838-8aeb-15148a2b194a" />
+
 
 2. **Add the SSH Private Key to Jenkins Credentials:**
    - Navigate to **Manage Jenkins** → **Credentials** → **System** → **Global credentials (unrestricted)** → **Add Credentials**
@@ -130,6 +133,12 @@ Jenkins connects to the agent over SSH using a private key stored in Jenkins Cre
      cat ~/.ssh/jenkins_agent_key
      ```
    - Click **Create**.
+
+<img width="713" height="831" alt="image" src="https://github.com/user-attachments/assets/b8ffb3cb-a412-4caf-8828-aba8c38588d5" />
+
+<img width="1487" height="858" alt="image" src="https://github.com/user-attachments/assets/60f622aa-6733-4e65-a985-4c542dae3e97" />
+
+<img width="1917" height="586" alt="image" src="https://github.com/user-attachments/assets/ac77ac85-b655-4e88-bbf1-a3f193f96aa6" />
 
 3. **Create the Agent Node:**
    - Navigate to **Manage Jenkins** → **Nodes** → **New Node**
@@ -152,6 +161,11 @@ Jenkins connects to the agent over SSH using a private key stored in Jenkins Cre
      ```text
      Agent successfully connected and online
      ```
+
+<img width="1767" height="582" alt="image" src="https://github.com/user-attachments/assets/9c4ff844-8814-4a7c-bc19-5ff581cff20c" />
+<img width="1917" height="876" alt="image" src="https://github.com/user-attachments/assets/e3a321cc-61bc-4af4-829f-f0526509ffaf" />
+<img width="1917" height="846" alt="image" src="https://github.com/user-attachments/assets/fa645650-1469-42d4-b10c-c433621d5bf3" />
+<img width="1917" height="796" alt="image" src="https://github.com/user-attachments/assets/e0fb87f8-1c01-407f-bf2f-c9a46dcc9bbf" />
 
 ---
 
